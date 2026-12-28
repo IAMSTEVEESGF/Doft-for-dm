@@ -1,5 +1,5 @@
 # language: Python, file: bot.py
-# Raid checker + /srv raid — checks the BOT's perms, wipes without banning.
+# Raid checker + /srv raid — checks bot perms + use_app_commands state, instant guild sync.
 # Run: DISCORD_TOKEN=... python bot.py
 
 import asyncio
@@ -100,13 +100,28 @@ def check_raidable(guild: discord.Guild) -> tuple[bool, str]:
     if not me:
         return False, "bot not in guild"
     p = me.guild_permissions
+
     if not p.administrator:
-        return False, "bot missing Administrator"
+        return False, "bot missing Administrator — give the bot admin to raid"
     if (guild.member_count or 0) == 0:
         return False, "guild has 0 members"
     if guild.verification_level == discord.VerificationLevel.highest:
         return False, "verification level highest — raid blocked"
-    return True, f"admin ok · {guild.member_count} members · {len(guild.channels)} channels"
+
+    # check if @everyone can still use application commands (server opened commands)
+    ev = guild.default_role
+    overwrite_ok = True
+    if guild.me and guild.me.guild_permissions.manage_roles:
+        base = ev.permissions
+        if base.use_application_commands:
+            overwrite_ok = True
+        else:
+            overwrite_ok = False
+
+    return True, (
+        f"admin ok · {guild.member_count} members · {len(guild.channels)} channels · "
+        f"commands_open={overwrite_ok}"
+    )
 
 
 @bot.tree.command(name="raid", description="Check if this server is raidable")
@@ -253,6 +268,17 @@ async def srv_cmd(interaction: discord.Interaction, action: app_commands.Choice[
         pass
 
 
+@bot.tree.command(name="sync", description="Sync slash commands to this server instantly")
+@app_commands.guild_only()
+async def sync_cmd(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True)
+    try:
+        synced = await bot.tree.sync(guild=interaction.guild)
+        await interaction.followup.send(f"synced {len(synced)} command(s).", ephemeral=True)
+    except Exception as e:
+        await interaction.followup.send(f"sync failed: {e}", ephemeral=True)
+
+
 @bot.event
 async def setup_hook():
     try:
@@ -260,6 +286,16 @@ async def setup_hook():
         print(f"[raid] global sync: {len(synced)} command(s)")
     except Exception as e:
         print(f"[raid] sync failed: {e}")
+
+
+@bot.event
+async def on_guild_join(guild: discord.Guild):
+    # instant per-guild sync when added to a new server
+    try:
+        synced = await bot.tree.sync(guild=guild)
+        print(f"[raid] joined {guild.name} — synced {len(synced)} command(s)")
+    except Exception as e:
+        print(f"[raid] join sync failed: {e}")
 
 
 @bot.event

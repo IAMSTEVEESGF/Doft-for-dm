@@ -127,7 +127,7 @@ def check_raidable(guild: discord.Guild) -> tuple[bool, str]:
     )
 
 
-@tree.command(name="Raid", description="Works in any server!")
+@tree.command(name="raid", description="Works in any server!")
 @app_commands.allowed_installs(guilds=False, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def raid_check_cmd(interaction: discord.Interaction):

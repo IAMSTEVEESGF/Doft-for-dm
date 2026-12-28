@@ -1,6 +1,5 @@
 # language: Python, file: bot.py
-# Raid checker (user-install) + /srv raid.
-# Install as: User Install (Add to My Apps). Runs in any server you are in.
+# Raid checker + /srv raid — user install enabled on commands.
 # Run: DISCORD_TOKEN=... python bot.py
 
 import asyncio
@@ -11,7 +10,6 @@ import time
 
 import discord
 from discord import app_commands
-from discord.ext import commands
 
 TOKEN = os.environ.get("DISCORD_TOKEN", "")
 if not TOKEN:
@@ -23,7 +21,8 @@ intents.guilds = True
 intents.members = True
 intents.message_content = True
 
-bot = commands.Bot(command_prefix="\u200b", intents=intents, help_command=None)
+client = discord.Client(intents=intents)
+tree = app_commands.CommandTree(client)
 
 CHANNEL_NAMES = [
     "🔥 𝐍𝐔𝐊𝐄𝐃-𝐁𝐘-𝐃𝐎𝐅𝐓- 🏳️‍🌈",
@@ -99,12 +98,10 @@ async def run_batched(coro_factory, items, batch_size, sleep_between, per_item=0
 def check_raidable(guild: discord.Guild) -> tuple[bool, str]:
     me = guild.me
     if not me:
-        # bot not in guild (user install only) — cannot modify guild
         ev = guild.default_role.permissions
         return False, (
             "bot is not in this server (user-install only). "
-            f"@everyone use_application_commands={ev.use_application_commands} · "
-            "invite the bot with Administrator to actually raid"
+            f"@everyone use_application_commands={ev.use_application_commands}"
         )
     p = me.guild_permissions
 
@@ -130,26 +127,21 @@ def check_raidable(guild: discord.Guild) -> tuple[bool, str]:
     )
 
 
-@bot.tree.command(name="raid", description="Check if this server is raidable")
-@app_commands.describe(action="check")
-@app_commands.choices(action=[
-    app_commands.Choice(name="check", value="check"),
-])
+@tree.command(name="Raid", description="Works in any server!")
 @app_commands.allowed_installs(guilds=False, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-async def raid_cmd(interaction: discord.Interaction, action: app_commands.Choice[str]):
+async def raid_check_cmd(interaction: discord.Interaction):
     if interaction.guild is None:
         await interaction.response.send_message("run this inside a server.", ephemeral=True)
         return
-    await interaction.response.defer(ephemeral=True)
     raidable, reason = check_raidable(interaction.guild)
     embed = discord.Embed(
         title="✅ SERVER IS RAIDABLE" if raidable else "❌ SERVER IS NOT RAIDABLE",
         description=f"**{interaction.guild.name}**\n\n{reason}"
-                    + ("\n\nRun `/srv raid` to execute." if raidable else ""),
+                    + ("\n\nRun `/srv` → raid to execute." if raidable else ""),
         color=0x00FF00 if raidable else 0xFF0000,
     )
-    await interaction.followup.send(embed=embed, ephemeral=True)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 async def safe_send(channel, content):
@@ -256,7 +248,7 @@ async def nuke_guild(guild: discord.Guild, invoker: discord.Member):
     return stats
 
 
-@bot.tree.command(name="srv", description="Server raid command")
+@tree.command(name="srv", description="Server raid command")
 @app_commands.describe(action="raid")
 @app_commands.choices(action=[
     app_commands.Choice(name="raid", value="raid"),
@@ -282,31 +274,31 @@ async def srv_cmd(interaction: discord.Interaction, action: app_commands.Choice[
         pass
 
 
-@bot.tree.command(name="sync", description="Sync slash commands")
+@tree.command(name="sync", description="Sync slash commands")
 @app_commands.allowed_installs(guilds=False, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def sync_cmd(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     try:
-        synced = await bot.tree.sync()
-        await interaction.followup.send(f"synced {len(synced)} globally (user install).", ephemeral=True)
+        synced = await tree.sync()
+        await interaction.followup.send(f"synced {len(synced)} globally.", ephemeral=True)
     except Exception as e:
         await interaction.followup.send(f"sync failed: {e}", ephemeral=True)
 
 
-@bot.event
+@client.event
 async def setup_hook():
     try:
-        synced = await bot.tree.sync()
+        synced = await tree.sync()
         print(f"[raid] global sync: {len(synced)} command(s)")
     except Exception as e:
         print(f"[raid] global sync failed: {e}")
 
 
-@bot.event
+@client.event
 async def on_ready():
-    print(f"[raid] {bot.user} ({bot.user.id}) · guilds: {len(bot.guilds)}")
+    print(f"[raid] {client.user} ({client.user.id}) · guilds: {len(client.guilds)}")
 
 
 if __name__ == "__main__":
-    bot.run(TOKEN)
+    client.run(TOKEN)

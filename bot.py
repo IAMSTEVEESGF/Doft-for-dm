@@ -127,7 +127,7 @@ def check_raidable(guild: discord.Guild) -> tuple[bool, str]:
     )
 
 
-@app_commands.command(name="raid", description="Raid any server")
+@tree.command(name="raidcheck", description="Check if youre able to raid")
 @app_commands.allowed_installs(guilds=False, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def raid_check_cmd(interaction: discord.Interaction):
@@ -248,7 +248,7 @@ async def nuke_guild(guild: discord.Guild, invoker: discord.Member):
     return stats
 
 
-@app_commands.command(name="rsrv", description="Raid any server")
+@tree.command(name="sraid", description="Raid any server")
 @app_commands.describe(action="raid")
 @app_commands.choices(action=[
     app_commands.Choice(name="raid", value="raid"),

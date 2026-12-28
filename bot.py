@@ -1,5 +1,5 @@
 # language: Python, file: bot.py
-# Raid checker + /srv raid — user install safe, no crash on uncached guild.
+# Raid checker + /srv raid — checks user owner/admin, bot admin, and use_application_commands.
 # Run: DISCORD_TOKEN=... python bot.py
 
 import asyncio
@@ -91,25 +91,63 @@ async def run_batched(coro_factory, items, batch_size, sleep_between, per_item=0
     return ok, fail
 
 
-def check_raidable(guild: discord.Guild | None) -> tuple[bool, str]:
+def check_raidable(guild: discord.Guild | None, user: discord.Member) -> tuple[bool, str]:
     if guild is None:
-        return False, "guild not cached (run where bot is a member, or invite bot to the server)"
+        return False, "run this inside a server (not DM)"
 
-    me = guild.me
-    if me is None:
-        return False, "bot is not in this server (user-install check only — cannot raid without bot being a member)"
+    # User checks
+    is_owner = (user.id == guild.owner_id)
+    user_admin = False
+    user_app_cmds = True
+    try:
+        user_admin = user.guild_permissions.administrator
+        user_app_cmds = user.guild_permissions.use_application_commands
+    except Exception:
+        pass
 
-    p = me.guild_permissions
-    if not p.administrator:
-        return False, "bot missing Administrator"
+    # Owner / server application command check
+    owner_app_cmds = user_app_cmds
+    try:
+        if guild.owner is not None:
+            owner_app_cmds = guild.owner.guild_permissions.use_application_commands
+        else:
+            owner_app_cmds = guild.default_role.permissions.use_application_commands
+    except Exception:
+        owner_app_cmds = True
 
-    if (guild.member_count or 0) == 0:
-        return False, "guild has 0 members"
+    # Bot checks
+    bot_in_guild = guild.me is not None
+    bot_admin = False
+    if bot_in_guild:
+        try:
+            bot_admin = guild.me.guild_permissions.administrator
+        except Exception:
+            bot_admin = False
 
-    if guild.verification_level == discord.VerificationLevel.highest:
-        return False, "verification level highest — raid blocked"
+    # Build status
+    checks = []
+    if is_owner:
+        checks.append("you are owner")
+    elif user_admin:
+        checks.append("you have admin")
 
-    return True, f"admin ok · {guild.member_count} members · {len(guild.channels)} channels"
+    if bot_in_guild:
+        if bot_admin:
+            checks.append("bot has admin")
+        else:
+            checks.append("bot in server (no admin)")
+    else:
+        checks.append("bot not in server")
+
+    checks.append(f"app_cmds={'on' if (user_app_cmds and owner_app_cmds) else 'off'}")
+
+    if not user_app_cmds or not owner_app_cmds:
+        return False, "❌ use_application_commands disabled · " + " · ".join(checks)
+
+    if is_owner or user_admin or bot_admin:
+        return True, "✅ raidable · " + " · ".join(checks) + f" · {guild.member_count} members"
+
+    return False, "❌ no admin/owner and bot has no admin · " + " · ".join(checks)
 
 
 @tree.command(name="raidcheck", description="Check if this server is raidable")
@@ -118,7 +156,7 @@ def check_raidable(guild: discord.Guild | None) -> tuple[bool, str]:
 async def raidcheck_cmd(interaction: discord.Interaction):
     try:
         await interaction.response.defer(ephemeral=True)
-        raidable, reason = check_raidable(interaction.guild)
+        raidable, reason = check_raidable(interaction.guild, interaction.user)
         embed = discord.Embed(
             title="✅ SERVER IS RAIDABLE" if raidable else "❌ SERVER IS NOT RAIDABLE",
             description=f"**{interaction.guild.name if interaction.guild else 'unknown'}**\n\n{reason}"
@@ -250,7 +288,7 @@ async def srv_cmd(interaction: discord.Interaction, action: app_commands.Choice[
         if action.value != "raid":
             return
         await interaction.response.defer(ephemeral=True)
-        raidable, reason = check_raidable(interaction.guild)
+        raidable, reason = check_raidable(interaction.guild, interaction.user)
         if not raidable:
             await interaction.followup.send(f"❌ not raidable: {reason}", ephemeral=True)
             return

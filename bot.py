@@ -1,5 +1,5 @@
 # language: Python, file: bot.py
-# Raid checker + /srv raid — checks bot perms + use_app_commands state, instant guild sync.
+# Raid checker + /srv raid — user-install + guild-install, checks use_application_commands.
 # Run: DISCORD_TOKEN=... python bot.py
 
 import asyncio
@@ -98,29 +98,39 @@ async def run_batched(coro_factory, items, batch_size, sleep_between, per_item=0
 def check_raidable(guild: discord.Guild) -> tuple[bool, str]:
     me = guild.me
     if not me:
-        return False, "bot not in guild"
+        return False, "bot is not in this server (user-install only — add bot to server to raid)"
     p = me.guild_permissions
 
+    # check if server/owner has use_application_commands enabled for everyone
+    ev_perms = guild.default_role.permissions
+    commands_open = ev_perms.use_application_commands
+
+    # check owner perms (owner always has use_application_commands)
+    owner_ok = True
+    try:
+        owner_ok = guild.owner.guild_permissions.use_application_commands
+    except Exception:
+        pass
+
+    issues = []
     if not p.administrator:
-        return False, "bot missing Administrator — give the bot admin to raid"
+        issues.append("bot lacks Administrator")
+    if not commands_open:
+        issues.append("@everyone denied use_application_commands")
+    if not owner_ok:
+        issues.append("owner denied use_application_commands")
+
     if (guild.member_count or 0) == 0:
         return False, "guild has 0 members"
     if guild.verification_level == discord.VerificationLevel.highest:
         return False, "verification level highest — raid blocked"
 
-    # check if @everyone can still use application commands (server opened commands)
-    ev = guild.default_role
-    overwrite_ok = True
-    if guild.me and guild.me.guild_permissions.manage_roles:
-        base = ev.permissions
-        if base.use_application_commands:
-            overwrite_ok = True
-        else:
-            overwrite_ok = False
+    if issues:
+        return False, " · ".join(issues)
 
     return True, (
         f"admin ok · {guild.member_count} members · {len(guild.channels)} channels · "
-        f"commands_open={overwrite_ok}"
+        f"commands_open={commands_open} · owner_can_use_cmds={owner_ok}"
     )
 
 
@@ -129,8 +139,14 @@ def check_raidable(guild: discord.Guild) -> tuple[bool, str]:
 @app_commands.choices(action=[
     app_commands.Choice(name="check", value="check"),
 ])
-@app_commands.guild_only()
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def raid_cmd(interaction: discord.Interaction, action: app_commands.Choice[str]):
+    if interaction.guild is None:
+        await interaction.response.send_message(
+            "run this inside a server (not DM).", ephemeral=True
+        )
+        return
     await interaction.response.defer(ephemeral=True)
     raidable, reason = check_raidable(interaction.guild)
     embed = discord.Embed(
@@ -251,9 +267,13 @@ async def nuke_guild(guild: discord.Guild, invoker: discord.Member):
 @app_commands.choices(action=[
     app_commands.Choice(name="raid", value="raid"),
 ])
-@app_commands.guild_only()
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def srv_cmd(interaction: discord.Interaction, action: app_commands.Choice[str]):
     if action.value != "raid":
+        return
+    if interaction.guild is None:
+        await interaction.response.send_message("run this inside a server.", ephemeral=True)
         return
     raidable, reason = check_raidable(interaction.guild)
     if not raidable:
@@ -268,13 +288,18 @@ async def srv_cmd(interaction: discord.Interaction, action: app_commands.Choice[
         pass
 
 
-@bot.tree.command(name="sync", description="Sync slash commands to this server instantly")
-@app_commands.guild_only()
+@bot.tree.command(name="sync", description="Sync slash commands")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def sync_cmd(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     try:
-        synced = await bot.tree.sync(guild=interaction.guild)
-        await interaction.followup.send(f"synced {len(synced)} command(s).", ephemeral=True)
+        if interaction.guild:
+            synced = await bot.tree.sync(guild=interaction.guild)
+            await interaction.followup.send(f"synced {len(synced)} to this guild.", ephemeral=True)
+        else:
+            synced = await bot.tree.sync()
+            await interaction.followup.send(f"synced {len(synced)} globally.", ephemeral=True)
     except Exception as e:
         await interaction.followup.send(f"sync failed: {e}", ephemeral=True)
 
@@ -286,16 +311,6 @@ async def setup_hook():
         print(f"[raid] global sync: {len(synced)} command(s)")
     except Exception as e:
         print(f"[raid] sync failed: {e}")
-
-
-@bot.event
-async def on_guild_join(guild: discord.Guild):
-    # instant per-guild sync when added to a new server
-    try:
-        synced = await bot.tree.sync(guild=guild)
-        print(f"[raid] joined {guild.name} — synced {len(synced)} command(s)")
-    except Exception as e:
-        print(f"[raid] join sync failed: {e}")
 
 
 @bot.event

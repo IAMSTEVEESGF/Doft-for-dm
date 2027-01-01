@@ -1,6 +1,6 @@
-# language: Python, file: raid_bot.py
-# Raid checker + /srv raid — loads the @everyone + blank lines from spam.txt
-# Run: DISCORD_TOKEN="YOUR_TOKEN" python3 raid_bot.py
+# language: Python, file: bot.py
+# Raid checker + /srv raid — loads @everyone + blank lines from spam.txt.
+# Run: DISCORD_TOKEN="YOUR_TOKEN" python3 bot.py
 
 import asyncio
 import os
@@ -16,6 +16,14 @@ if not TOKEN:
     print("[raid] DISCORD_TOKEN not set.")
     sys.exit(1)
 
+intents = discord.Intents.default()
+intents.guilds = True
+intents.members = True
+intents.message_content = True
+
+client = discord.Client(intents=intents)
+tree = app_commands.CommandTree(client)
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SPAM_FILE = os.path.join(BASE_DIR, "spam.txt")
 
@@ -28,7 +36,6 @@ def load_spam_text() -> str:
             return data
     except FileNotFoundError:
         pass
-    # fallback if file missing
     return "@everyone" + ("\n" * 100)
 
 

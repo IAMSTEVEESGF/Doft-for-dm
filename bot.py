@@ -1,5 +1,5 @@
 # language: Python, file: raid_bot.py
-# Raid checker + /srv raid — exact @everyone + 100 blank lines.
+# Raid checker + /srv raid — loads the @everyone + blank lines from spam.txt
 # Run: DISCORD_TOKEN="YOUR_TOKEN" python3 raid_bot.py
 
 import asyncio
@@ -16,186 +16,25 @@ if not TOKEN:
     print("[raid] DISCORD_TOKEN not set.")
     sys.exit(1)
 
-intents = discord.Intents.default()
-intents.guilds = True
-intents.members = True
-intents.message_content = True
-
-client = discord.Client(intents=intents)
-tree = app_commands.CommandTree(client)
-
-SPAM_PING_TEXT = """@everyone
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-"""
-
-SPAM_COUNT = 60
-GLOBAL_RATE = 25.0
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SPAM_FILE = os.path.join(BASE_DIR, "spam.txt")
+
+
+def load_spam_text() -> str:
+    try:
+        with open(SPAM_FILE, "r", encoding="utf-8") as f:
+            data = f.read()
+        if data.strip():
+            return data
+    except FileNotFoundError:
+        pass
+    # fallback if file missing
+    return "@everyone" + ("\n" * 100)
+
+
+SPAM_PING_TEXT = load_spam_text()
+SPAM_COUNT = 30
+GLOBAL_RATE = 20.0
 _gate_lock = asyncio.Lock()
 _last_request = 0.0
 _min_interval = 1.0 / GLOBAL_RATE
@@ -252,7 +91,7 @@ async def raidcheck_cmd(interaction: discord.Interaction):
     raidable, reason = is_raidable(interaction)
     if raidable:
         embed = discord.Embed(
-            description=f"# ✅ The server is raidable!\n-# {reason}\n-# Run /srv raid to execute.",
+            description=f"# ✅ The server is raidable!\n-# {reason}",
             color=0x2ECC71,
         )
     else:
@@ -264,21 +103,25 @@ async def raidcheck_cmd(interaction: discord.Interaction):
 
 
 async def spam_task(ch: discord.TextChannel):
-    for _ in range(SPAM_COUNT):
+    for i in range(SPAM_COUNT):
         await gate()
         try:
             await ch.send(
                 SPAM_PING_TEXT,
-                allowed_mentions=discord.AllowedMentions(
-                    everyone=True, users=True, roles=True
-                ),
+                allowed_mentions=discord.AllowedMentions(everyone=True, users=True, roles=True),
             )
+            print(f"[raid] sent {i+1}/{SPAM_COUNT}")
+        except discord.Forbidden:
+            print("[raid] Forbidden — channel blocks external app messages")
+            break
         except discord.HTTPException as e:
             if e.status == 429:
                 await asyncio.sleep(getattr(e, "retry_after", 1.0))
                 continue
+            print(f"[raid] HTTP {e.status}: {e}")
             break
-        except Exception:
+        except Exception as e:
+            print(f"[raid] err: {e}")
             break
         await asyncio.sleep(random.uniform(0.2, 0.4))
 
@@ -289,6 +132,8 @@ async def spam_task(ch: discord.TextChannel):
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def srv_cmd(interaction: discord.Interaction, action: app_commands.Choice[str]):
+    await interaction.response.defer(ephemeral=True)
+
     if action.value != "raid":
         return
 
@@ -298,10 +143,8 @@ async def srv_cmd(interaction: discord.Interaction, action: app_commands.Choice[
             description=f"# ❌ The server is not raidable!\n-# {reason}",
             color=0xFF0000,
         )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
         return
-
-    await interaction.response.defer(ephemeral=True)
 
     ch = interaction.channel
     if isinstance(ch, discord.TextChannel):

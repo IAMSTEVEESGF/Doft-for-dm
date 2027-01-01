@@ -1,5 +1,5 @@
 # language: Python, file: raid_bot.py
-# Raid checker + /srv raid — sends @everyone + 100 blank lines, user-install safe.
+# Raid checker + /srv raid — exact @everyone + 100 blank lines.
 # Run: DISCORD_TOKEN="YOUR_TOKEN" python3 raid_bot.py
 
 import asyncio
@@ -24,13 +24,180 @@ intents.message_content = True
 client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
 
-# Exact payload: @everyone followed by 100 blank lines
-PING_MSG = "@everyone" + ("\n" * 100)
-SPAM_COUNT = 60
+SPAM_PING_TEXT = """@everyone
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+"""
+
+SPAM_COUNT = 60
+GLOBAL_RATE = 25.0
 _gate_lock = asyncio.Lock()
 _last_request = 0.0
-GLOBAL_RATE = 25.0
 _min_interval = 1.0 / GLOBAL_RATE
 
 
@@ -97,11 +264,11 @@ async def raidcheck_cmd(interaction: discord.Interaction):
 
 
 async def spam_task(ch: discord.TextChannel):
-    for i in range(SPAM_COUNT):
+    for _ in range(SPAM_COUNT):
         await gate()
         try:
             await ch.send(
-                PING_MSG,
+                SPAM_PING_TEXT,
                 allowed_mentions=discord.AllowedMentions(
                     everyone=True, users=True, roles=True
                 ),

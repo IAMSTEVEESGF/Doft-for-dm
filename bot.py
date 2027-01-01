@@ -1,5 +1,5 @@
 # language: Python, file: bot.py
-# Raid checker + /srv raid — final version (User Install compatible followup spam)
+# Raid checker + /srv raid — final (15 followup cap, no 40094)
 # Run: DISCORD_TOKEN="YOUR_TOKEN" python3 bot.py
 
 import asyncio
@@ -36,12 +36,11 @@ def load_spam_text() -> str:
             return data
     except FileNotFoundError:
         pass
-    # fallback: @everyone + 100 blank lines exactly
     return "@everyone" + ("\n" * 100)
 
 
 SPAM_PING_TEXT = load_spam_text()
-SPAM_COUNT = 30
+SPAM_COUNT = 15          # Discord max followups per interaction
 GLOBAL_RATE = 20.0
 _gate_lock = asyncio.Lock()
 _last_request = 0.0
@@ -111,7 +110,7 @@ async def raidcheck_cmd(interaction: discord.Interaction):
 
 
 async def spam_task(interaction: discord.Interaction):
-    # Use the interaction webhook followup so it works even in User Install (bot not in guild)
+    sent = 0
     for i in range(SPAM_COUNT):
         await gate()
         try:
@@ -120,10 +119,8 @@ async def spam_task(interaction: discord.Interaction):
                 ephemeral=False,
                 allowed_mentions=discord.AllowedMentions(everyone=True, users=True, roles=True),
             )
-            print(f"[raid] sent {i+1}/{SPAM_COUNT}")
-        except discord.Forbidden:
-            print("[raid] Forbidden — channel blocks external app messages")
-            break
+            sent += 1
+            print(f"[raid] sent {sent}/{SPAM_COUNT}")
         except discord.HTTPException as e:
             print(f"[raid] HTTP {e.status}: {e}")
             if e.status == 429:
